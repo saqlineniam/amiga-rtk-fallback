@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "Amiga RTK Fallback: keeping a farm-ng Amiga on its route when RTK GPS drops"
+type: software
+version: 0.1.0
+date-released: 2026-12-20
+license: AGPL-3.0-only
+url: "https://github.com/saqlineniam/amiga-rtk-fallback"
+authors:
+  - family-names: Niam
+    given-names: Saklain
+    affiliation: University of Georgia

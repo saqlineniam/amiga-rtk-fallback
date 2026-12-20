@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "amiga-rtk-fallback"
+version = "0.1.0"
+description = "Keeps a farm-ng Amiga on its route when RTK GPS drops, and says where the robot is meanwhile"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "AGPL-3.0-only" }
+authors = [{ name = "Saklain Niam" }]
+dependencies = []
+
+[project.optional-dependencies]
+open-ground = ["numpy"]
+test = ["pytest", "numpy"]
+
+[project.scripts]
+rtk-fallback-demo = "rtk_fallback.demo:main"
+
+[tool.setuptools]
+packages = ["rtk_fallback"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
