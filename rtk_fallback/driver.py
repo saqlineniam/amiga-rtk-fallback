@@ -12,7 +12,7 @@ Which route: the follower doesn't give its track away, only the point it heads f
 was given (RouteBook); the one they lie on is the one being driven, and the way they move is the direction.
 
     d = GapDriver(antenna, book, settings)
-    d.filter(t, x, y, heading, converged, why) ; d.wheels(t, speed, control_state) ; d.fix(t, x, y, acc, carr)
+    d.filter(t, x, y, heading, converged, why) ; d.wheels(t, speed, control_state) ; d.fix(t, x, y, acc, carr[, vel])
     d.track(t, status, failures, reverse, remaining, goal_xy)             # goal in the robot's frame
     v, w = d.tick(t)    or None: it is not driving, send nothing          # 10 times a second; send it only if d.sends
     d.state, d.why, d.status()
@@ -198,7 +198,7 @@ class GapDriver:
 
     # ---- in ---------------------------------------------------------------------------------------------------
     def filter(self, t, x, y, heading, converged, why=(), anchor=None):
-        self.f_t, self.converged, self.diverged = t, bool(converged), tuple(why or ())
+        self.f_t, self.converged, self.diverged = t, self.gap.believes(bool(converged), t), tuple(why or ())
         if anchor and anchor != self.anchor:
             if self.anchor is not None and self.state == "driving":
                 self._stop("the Brain's filter started again in another frame")
@@ -213,9 +213,9 @@ class GapDriver:
         self.c_t, self.speed, self.control = t, float(speed), control
         self.gap.wheels(t, speed)
 
-    def fix(self, t, x, y, acc, carr):
+    def fix(self, t, x, y, acc, carr, vel=None):
         self.g_t = t
-        self.gap.fix(t, x, y, acc, carr)
+        self.gap.fix(t, x, y, acc, carr, vel)
 
     def track(self, t, status, failures=(), reverse=False, remaining=0.0, goal=None):
         self.tr_t = t

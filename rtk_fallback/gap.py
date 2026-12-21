@@ -11,7 +11,8 @@ the scale right over tens of metres. How unsure it is grows with every metre and
     g = Gap(antenna=(0.637, 0.932))            # the GPS antenna, m ahead / m left of the robot's centre
     g.filter(t, x, y, heading, converged)      # every filter state, always (frame: the Brain's, x north, y west)
     g.wheels(t, speed)                         # canbus /state measured_speed
-    g.fix(t, x, y, acc_m, carr)                # every GPS fix of the antenna, in the same frame (carr: 2 = RTK fixed)
+    g.fix(t, x, y, acc_m, carr, vel)           # every GPS fix of the antenna, in the same frame (carr: 2 = RTK fixed;
+                                               # vel: (north, west, accuracy) m/s, the GPS's Doppler velocity, optional)
     g.pose(), g.side_sigma(), g.ready(), g.lost
 
 The state is [x, y, heading error, wheel scale, GPS offset x, GPS offset y], an extended Kalman filter (docs/how_it_works.md).
@@ -35,6 +36,24 @@ TURNS = {}
 TURN_MOST = 12.0            # deg/s, for both
 STEP_ERR = 0.03             # of the metres driven, sideways and along, per sqrt(m)
 GYRO_DRIFT = math.radians(0.35)     # per sqrt(s) while moving
+TURN_SIGMA_M = 0.10         # m (1 sigma, both ways) per radian turned since the loss: what a turn gets wrong is one-sided
+                            # (slip, sliding out, the filter's point beside the turning middle), so it adds up with the
+                            # angle, not with the square root. On 22 real drives: over 40 cm off while it still drove 1.7 -> 1.1 %
+# The GPS's own velocity (Doppler: it doesn't need the RTK corrections). Where the wheels say something else by more than
+# this, they slip (spinning or scrubbing at a headland: 1.2-2.9 wheel metres while the antenna moved 0.3-0.6 m, in real
+# recordings) and the Doppler's metres are used. Measured: its forward speed scatters ~6 cm/s around the wheels', the same
+# with and without RTK.
+HEADING_STEP_DEG, HEADING_STEP_RATE = 8.0, 60.0     # the Brain's heading changing more and faster than this (deg, deg/s)
+#                                                   was set anew, not turned (22 drives: twice in 6 km, both resets)
+WHEEL_GAP_S = 0.5           # wheel speeds further apart than this: some were missed
+WHEEL_GAP_MOST_S = 3.0      # up to this long the metres are counted from the speeds either side ...
+GAP_DOUBT = 0.10            # ... and this share of them is doubted (1 sigma), plus half the change of speed x the time
+DOPPLER_DIFF = 0.06         # m/s
+DOPPLER_FRESH_S = 0.6
+DOPPLER_ACC_MOST = 0.2      # m/s: a worse stated speed accuracy isn't used
+# RTK counts as back only when the GPS says carrier FIXED (when the caller gives the carrier at all): a filter that comes
+# back "converged" on a float fix was 1.2 m off, then 2.7-3.8 m, in a real loss (the Brain accepts a fix to 0.5 m).
+FIXED_HOLD_S = 1.0          # ... fixed this long
 
 
 def wrap(a):
@@ -62,16 +81,36 @@ class Gap:
         self._w_m = 0.0                         # wheel metres since the piece began
         self._from = None
         self._last_xy = None
+        self.dop = None                         # the GPS's newest velocity: (t, north, west, accuracy), m/s
+        self.slip_s = 0.0                       # seconds of this gap the wheels slipped and the Doppler counted instead
+        self.gap_doubt_m = 0.0                  # added for wheel speeds that were missed (1 sigma, m)
+        self.headings_set = 0                   # times the Brain set its heading anew while RTK was gone
+        self.turned = self._turn_var = 0.0      # radians turned since the loss, and the variance they added
+        self.seen_fixed = False                 # the caller gives the carrier: RTK is RTK only when fixed
+        self.fixed_t = None                     # since when it is fixed
+
+    def believes(self, converged, t):
+        """The filter's "converged", believed: not on a float or plain fix, once the GPS has ever said what it has."""
+        if not converged or not self.seen_fixed:
+            return bool(converged)
+        return self.fixed_t is not None and (not self.lost or t - self.fixed_t >= FIXED_HOLD_S)     # (the hold: coming back)
 
     # ---- in ---------------------------------------------------------------------------------------------------
     def filter(self, t, x, y, heading, converged, hold=False):
         """hold: the robot stands, the filter is coming back and may set its heading anew: that is not turning."""
+        converged = self.believes(converged, t)
         if hold and self.lost and self.h is not None:
             self.s[2] = wrap(self.s[2] + self.h - heading)
             self.h, self.h_t, self.rate = float(heading), t, 0.0
             return
-        if self.h is not None and abs(wrap(heading - self.h)) > 0.5 and t - self.h_t < 0.5 and self.lost:
-            self.P[2][2] += 0.3 ** 2            # the gyro's heading was set anew: no longer sure of it
+        step = 0.0 if self.h is None else wrap(heading - self.h)
+        if (self.lost and abs(step) > math.radians(HEADING_STEP_DEG) and 0.0 <= t - self.h_t < 0.5
+                and abs(step) > math.radians(HEADING_STEP_RATE) * max(t - self.h_t, 0.02)):
+            self.s[2] = wrap(self.s[2] - step)  # faster than it can turn: the filter set its heading anew (coming back on
+            self.P[2][2] += (step / 3.0) ** 2   # float, 2026-12-01: 14 deg wrong). Its own kept, a little less sure of it
+            self.h, self.h_t = float(heading), t
+            self.headings_set += 1
+            return
         if self.h is not None and 0.0 < t - self.h_t < 1.0:
             r = math.degrees(wrap(heading - self.h)) / (t - self.h_t)
             self.rate += min(1.0, (t - self.h_t) / 0.3) * (max(-40.0, min(40.0, r)) - self.rate)
@@ -80,8 +119,8 @@ class Gap:
             if not self.lost and self.s is not None:
                 self._lose(t)
             return
-        if self.lost:                           # back: learning starts again
-            self.seen_m, self._from = 0.0, None
+        if self.lost:                           # back: learning starts again (not after a flicker of a few metres)
+            self.seen_m, self._from = (self.known_m if self.gone_m < 1.0 else 0.0), None
         self.lost, self.lost_t = False, None
         if self._last_xy is not None:
             d = math.dist((x, y), self._last_xy)
@@ -114,7 +153,8 @@ class Gap:
 
     def _lose(self, t):
         self.lost, self.lost_t, self.gone_m, self.bias_ok = True, t, 0.0, False
-        self.known_m = self.seen_m              # (was it ready when RTK went?)
+        self.known_m, self.slip_s, self.gap_doubt_m, self.headings_set = self.seen_m, 0.0, 0.0, 0
+        self.turned = self._turn_var = 0.0              # (was it ready when RTK went?)
         self._last_xy, self.last_e, self._q = None, None, [0.0] * 5
         self.s[3] = self.k
         var = (0.05 ** 2, 0.05 ** 2, math.radians(0.7) ** 2, 0.02 ** 2, 4.0, 4.0)
@@ -128,11 +168,19 @@ class Gap:
             self._lose(t)
 
     def wheels(self, t, speed):
-        last, self.v_t, v = self.v_t, t, (self.v + float(speed)) / 2.0
+        last, last_v, self.v_t, v = self.v_t, self.v, t, (self.v + float(speed)) / 2.0
         self.v = float(speed)
         dt = 0.0 if last is None else t - last
-        if not 0.0 < dt < 1.0:
+        if dt <= 0.0:
             return
+        if dt > WHEEL_GAP_S:                        # speeds were missed (the app stalled, the line dropped)
+            self._from = None                       # a piece with a hole says nothing about the scale
+            if not self.lost:
+                return
+            if dt > WHEEL_GAP_MOST_S:               # too long to guess: where it is now isn't known
+                if max(abs(v), abs(last_v)) > 0.02:
+                    self._doubt(1.0)
+                return
         m = v * dt
         self._w_m += m
         if not self.lost:
@@ -149,14 +197,47 @@ class Gap:
             m *= 1.0 - TURN_SLIP * abs(turning)
             a = self.h + self.s[2] + self.crab - math.radians(TURN_OUT * turning) * (1.0 if m >= 0 else -1.0)
         c, s, k = math.cos(a), math.sin(a), self.s[3]
+        step = self._doppler(t, k * m, dt)
+        if step != k * m:
+            m = step / k if abs(k) > 1e-3 else 0.0
         self.s[0] += k * m * c
         self.s[1] += k * m * s
         self.gone_m += abs(k * m)
         q = self._q
         q[0], q[1], q[2], q[4] = q[0] + m * c, q[1] + m * s, q[2] + abs(m) * (1.0 + abs(turning) / 2.0), q[4] + dt
         q[3] += dt if abs(m) > 1e-4 else 0.0
-        if q[2] >= 0.1 or q[4] >= 0.5:
+        self.turned += abs(math.radians(self.rate)) * dt
+        if q[2] >= 0.1 or q[4] >= 0.5 or dt > WHEEL_GAP_S:
             self._carry_on()
+        if dt > WHEEL_GAP_S:                        # counted from the speeds either side: doubted
+            self._doubt(GAP_DOUBT * abs(k * m) + abs(float(speed) - last_v) * dt / 2.0)
+
+    def _doubt(self, m):
+        """m more unsure, both ways (1 sigma)."""
+        self.P[0][0] += m * m
+        self.P[1][1] += m * m
+        self.gap_doubt_m = math.hypot(self.gap_doubt_m, m)
+
+    def _doppler(self, t, step, dt):
+        """The wheels' step, or the GPS velocity's when they disagree (slip)."""
+        if self.dop is None or t - self.dop[0] > DOPPLER_FRESH_S:
+            return step
+        _, vn, vw, acc = self.dop
+        h = self.h + self.s[2]
+        u = math.cos(h) * vn + math.sin(h) * vw + math.radians(self.rate) * self.antenna[1]     # the middle's, forward
+        if abs(u - step / dt) <= max(DOPPLER_DIFF, acc):
+            return step
+        self.slip_s += dt
+        return u * dt
+
+    def velocity(self, t, north, west, acc=None):
+        """The GPS's own velocity of the antenna (m/s; u-blox pvt vel_north, -vel_east, speed_accuracy)."""
+        try:
+            n, w, a = float(north), float(west), (0.05 if acc is None else float(acc))
+        except (TypeError, ValueError):
+            return
+        if n == n and w == w and a == a and a <= DOPPLER_ACC_MOST:
+            self.dop = (t, n, w, a)
 
     def _carry_on(self):
         """The covariance over the metres driven since the last time."""
@@ -167,11 +248,23 @@ class Gap:
         FP = [[sum(F[i][n] * P[n][j] for n in range(6)) for j in range(6)] for i in range(6)]
         P = [[sum(FP[i][n] * F[j][n] for n in range(6)) for j in range(6)] for i in range(6)]
         q = STEP_ERR ** 2 * d
+        v = (TURN_SIGMA_M * self.turned) ** 2
+        P[0][0] += v - self._turn_var
+        P[1][1] += v - self._turn_var
+        self._turn_var = v
         for i, add in enumerate((q, q, GYRO_DRIFT ** 2 * moving_s, 1e-6 * d, WANDER_M ** 2 * dt, WANDER_M ** 2 * dt)):
             P[i][i] += add
         self.P = P
 
-    def fix(self, t, x, y, acc=None, carr=0):
+    def fix(self, t, x, y, acc=None, carr=0, vel=None):
+        """vel: (north, west, accuracy) m/s, the GPS's own velocity, if it gives one."""
+        if vel is not None:
+            self.velocity(t, *vel)
+        if carr == 2:
+            self.seen_fixed = True
+            self.fixed_t = self.fixed_t if self.carr == 2 and self.fixed_t is not None else t
+        else:
+            self.fixed_t = None
         if carr != self.carr:
             self.carr, self.carr_t, self.bias_ok = carr, t, False
         if not self.lost or acc is None or acc > ACC_MOST_M or t - self.carr_t < SETTLE_S:
@@ -250,6 +343,7 @@ class GapPlace:
     def filter(self, t, x, y, heading, converged, why=(), anchor=None):
         if not anchor or not (anchor[0] or anchor[1]):
             return
+        converged = self.gap.believes(converged, t)
         if self.origin is not None and self.origin != tuple(anchor):      # the filter started again in another frame
             self.__init__(self.gap.antenna, self.robot)
         self.origin = tuple(anchor)
@@ -287,9 +381,16 @@ class GapPlace:
         self.wheel_t = t
         self.gap.wheels(t, speed)
 
-    def fix(self, t, lat, lon, acc, carr):
+    def fix(self, t, lat, lon, acc, carr, vel=None):
         if self.origin is not None and lat and lon:
-            self.gap.fix(t, *self.xy(lat, lon), acc, carr)
+            self.gap.fix(t, *self.xy(lat, lon), acc, carr, vel)
+
+    def velocity(self, t, north, east, acc=None):
+        """The GPS's own velocity, m/s (u-blox pvt vel_north, vel_east, speed_accuracy): catches the wheels slipping."""
+        try:
+            self.gap.velocity(t, north, -float(east), acc)
+        except (TypeError, ValueError):
+            pass
 
     def xy(self, lat, lon):
         c = math.cos(math.radians((lat + self.origin[0]) / 2.0))

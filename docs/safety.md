@@ -35,9 +35,9 @@ It stops, and stays stopped until your mission drives again, when:
 - the mission's current leg ends, for example at a treatment stop,
 - `halt()` is called or `drive` is switched off.
 
-When RTK is back it lets go at once. If the program itself crashes, no more wheel commands arrive. **Check on your own robot that it stops by itself when `/twist` messages stop coming**, before relying on that.
+When RTK is back (the GPS says fixed for a second, not float) it lets go at once. If the program itself crashes, no more wheel commands arrive. **Check on your own robot that it stops by itself when `/twist` messages stop coming**, before relying on that.
 
-The filter saying it has converged doesn't prove that its heading is right. We have seen a filter come back from a float solution with its heading many degrees wrong. This program reports the difference in its log, but your app will drive on it. Watch the first metres after every recovery.
+The filter saying it has converged doesn't prove that its place or heading is right. The Brain's filter accepts a GPS fix to 0.5 m, so it can "converge" on a float fix. We saw that happen: its place was 1.2 m from the right one at once and 2.7 to 3.8 m two minutes later, and a robot came back from it with its heading many degrees wrong. This program doesn't take a float fix for RTK, but **your mission app will drive on such a filter**. Watch the first metres after every recovery, and if your app can, wait for RTK fixed too.
 
 ## First runs
 

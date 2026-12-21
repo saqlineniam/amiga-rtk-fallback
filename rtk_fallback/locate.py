@@ -4,11 +4,11 @@ way below needs numpy and is left out without it.
 
     loc = Locator(antenna=(0.637, 0.932))
     loc.filter(t, x, y, heading, converged, why, anchor)      # every filter state; anchor: the Brain's (lat, lon)
-    loc.wheels(t, speed)  ;  loc.fix(t, lat, lon, acc, carr)
+    loc.wheels(t, speed)  ;  loc.fix(t, lat, lon, acc, carr, vel)     # vel: (north, west, accuracy) m/s or None
     loc.where(now) -> {"lat", "lon", "heading_deg" (clockwise from north), "by", "side_cm", "frame", "note"} or None
 
 by, best first:
-    "rtk"           the Brain's filter holds
+    "rtk"           the Brain's filter holds (and the GPS says RTK FIXED, when it is told the carrier: not float)
     "carried"       RTK is gone: carried on from its last place by wheels + gyro + the plain GPS's movement (gap.py). side_cm
                     is how sure it is across its way, and grows with the metres driven. frame "rtk": it lies where the RTK
                     maps and routes lie
@@ -39,7 +39,7 @@ class Locator:
             if self.own and self.anchor is not None and tuple(anchor) != self.anchor:       # the filter started again in another frame
                 self.gap = Gap(self.gap.antenna, turns=self.gap.turns)
             self.anchor = tuple(anchor)
-        self.t, self.converged = t, bool(converged)
+        self.t, self.converged = t, self.gap.believes(bool(converged), t)
         if self.own:
             self.gap.filter(t, x, y, heading, converged)
         if self.open is not None:
@@ -49,9 +49,9 @@ class Locator:
         if self.own:
             self.gap.wheels(t, speed)
 
-    def fix(self, t, lat, lon, acc=None, carr=0):
+    def fix(self, t, lat, lon, acc=None, carr=0, vel=None):
         if self.own and self.anchor is not None and lat and lon:
-            self.gap.fix(t, *local(self.anchor, (lat, lon)), acc, carr)
+            self.gap.fix(t, *local(self.anchor, (lat, lon)), acc, carr, vel)
         if self.open is not None:
             self.open.fix(t, lat, lon, acc)
 

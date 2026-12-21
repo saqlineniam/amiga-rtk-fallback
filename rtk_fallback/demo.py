@@ -18,6 +18,7 @@ from .locate import glob
 ANCHOR, ANTENNA = (35.0, -90.0), (0.64, 0.93)                # a made-up field; m ahead, m left of the robot's centre
 FIELD = [(0, 0), (30, 0), (33, 1.5), (33, 4.5), (30, 6), (0, 6)]   # north, west m
 WHEELS = 1.08
+RESUME_S = 2.0          # a mission app goes on some seconds after the filter is back; the demo after 2
 
 
 def drive(x, y, h, v, w, dt):
@@ -39,8 +40,9 @@ def run(gone_s=60.0, drift_deg_min=3.0, fallback=True, rtk_s=35.0, after_s=20.0,
     while t < rtk_s + gone_s + after_s and line.status == "TRACK_FOLLOWING":
         t += dt
         rtk = not rtk_s < t <= rtk_s + gone_s
+        resumed = rtk and not rtk_s < t <= rtk_s + gone_s + RESUME_S     # the mission app goes on a little after RTK is back
         cmd = d.tick(t)
-        if rtk:
+        if resumed:
             if back is None and t > rtk_s:
                 back = abs(follow.Flow(route).nearest((x, y), 0, 1e9)[1])
                 line.sync((x, y, h), within_m=60.0)
@@ -61,8 +63,8 @@ def run(gone_s=60.0, drift_deg_min=3.0, fallback=True, rtk_s=35.0, after_s=20.0,
         d.wheels(t, v * WHEELS, "STATE_AUTO_ACTIVE")
         gx, gy, _ = line.at(line.s + 0.8)
         c, s = math.cos(h), math.sin(h)
-        d.track(t, "TRACK_FOLLOWING" if rtk else "TRACK_ABORTED", () if rtk else ("FILTER_DIVERGED",), False,
-                cost([line.at(line.s)[:2]] + [p for p, q in zip(route, line.cum) if q > line.s]) if rtk else 0.0,
+        d.track(t, "TRACK_FOLLOWING" if resumed else "TRACK_ABORTED", () if resumed else ("FILTER_DIVERGED",), False,
+                cost([line.at(line.s)[:2]] + [p for p, q in zip(route, line.cum) if q > line.s]) if resumed else 0.0,
                 (c * (gx - x) + s * (gy - y), -s * (gx - x) + c * (gy - y)))
         if int(round(t * 10)) % 4 == 0:
             far, n = ((0.0, 0.0), 0.01) if rtk else ((1.1, 0.7), 0.05)

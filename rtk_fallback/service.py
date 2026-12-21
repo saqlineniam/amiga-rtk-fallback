@@ -90,6 +90,16 @@ def within(settings):
     return out
 
 
+
+def velocity(m):
+    """(north, west, accuracy) m/s of a GpsFrame: the receiver's Doppler velocity; None if it gives none."""
+    try:
+        if m.speed_accuracy > 0:
+            return float(m.vel_north), -float(m.vel_east), float(m.speed_accuracy)
+    except AttributeError:
+        pass
+    return None
+
 class Fallback:
     def __init__(self, antenna=None, routes=(), host="localhost", ports=None, dir=None, settings=None, turns=None, on_change=None):
         """antenna: (m ahead, m left) of the GPS antenna from the robot's centre; None = from this Brain's own settings.
@@ -249,8 +259,8 @@ class Fallback:
     def on_fix(self, t, m):
         if self.d.anchor and m.latitude:
             x, y = relative(self.d.anchor, (m.latitude, m.longitude))
-            self.d.fix(t, x, y, m.horizontal_accuracy, self.carr)
-        self.loc.fix(t, m.latitude, m.longitude, m.horizontal_accuracy, self.carr)
+            self.d.fix(t, x, y, m.horizontal_accuracy, self.carr, velocity(m))
+        self.loc.fix(t, m.latitude, m.longitude, m.horizontal_accuracy, self.carr, velocity(m))
 
     async def speed_limit(self):
         """The dashboard's limit as the mission set it: only asked."""

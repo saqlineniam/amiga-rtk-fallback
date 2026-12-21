@@ -3,7 +3,7 @@
 **Keeps a [farm-ng Amiga](https://farm-ng.com) on its route when RTK GPS drops in the middle of a mission, and tells you where the robot is meanwhile.**
 
 Normally, when RTK is lost, the Amiga's position filter goes down, its track follower gives up, and the robot stands in the field until RTK is back.
-With this running beside (or inside) your mission app, the robot drives on along the same route using its wheels, its gyro and the *movement* of the plain GPS. The moment RTK returns, it lets go and your app carries on.
+With this running beside (or inside) your mission app, the robot drives on along the same route using its wheels, its gyro, and the *movement* and velocity of the plain GPS. The moment RTK returns, it lets go and your app carries on.
 
 ![A simulated drive: RTK is lost before the headland, the robot drives on through the bend and hands back](docs/demo.png)
 
@@ -21,6 +21,7 @@ With this running beside (or inside) your mission app, the robot drives on along
 | **Stops itself** | When it is no longer sure of its place, off the line, too far without RTK, or if anyone touches the mission, pendant or e-stop. |
 | **Drives smoothly** | One flowing line through bends, no stop-turn-stop. |
 | **Learns while RTK is there** | How much the wheels over-count on this soil, and how the robot drifts to the side. |
+| **Catches wheel slip** | When the wheels and the GPS's own velocity (Doppler, no RTK needed) disagree, it counts the GPS's. |
 | **Leaves your app alone** | It never loads, pauses or cancels a track and changes no setting on the robot. |
 
 It is for **bridging gaps of some tens of metres**, not for driving a whole field without RTK. See [How good is it?](#how-good-is-it)
@@ -88,17 +89,20 @@ If your app ends the mission at an RTK loss, the robot is still carried along, b
 | 3, no added drift | 15 m | 8 cm off, 7 cm of it sideways; handed back, and the mission finished |
 | 4, RTK really gone, started from the remembered place | 24.5 m | stopped itself at its 25 cm certainty limit, as it should. How far off it really was is not known: there was no RTK to tell |
 
-**On recordings** of two long field drives with RTK as the truth, taking RTK away at more than 100 moments, with a real plain-GPS error and 5°/min of gyro drift:
+**On recordings** of 22 real drives (6.0 km, two robots, onion and broccoli fields and grass), RTK was taken away at 465 moments. The plain GPS error came from a real RTK drop, and the gyro drifted 5°/min:
 
-| After | Sideways error, median | In 90 % of the trials under | Largest |
+| After | Sideways error, median | In 90 % of the losses under | Still driving on |
 |---|---|---|---|
-| 5 m | 3 cm | 9 cm | 37 cm |
-| 10 m | 6 cm | 13 cm | 33 cm |
-| 20 m | 11 cm | 21 cm | 66 cm |
-| 40 m | 14 cm | 24 cm | 146 cm |
-| 80 m | 23 cm | 43 cm | 150 cm |
+| 5 m | 4 cm | 11 cm | 97 % |
+| 10 m | 8 cm | 20 cm | 93 % |
+| 20 m | 11 cm | 26 cm | 84 % |
+| 30 m | 13 cm | 29 cm | 41 % |
 
-With the default limits it usually stops itself after about 20 to 40 m.
+While it would still drive on, it was more than 40 cm off 0.26 % of the time (0.1.0: 3.9 %), and its error was within the 2 sigma it reports 99.7 % of the time. It stops itself after about 26 m in the median.
+
+![Sideways error against metres driven since RTK was lost, 0.1.0 and 0.2.0](docs/results/fig_error_vs_distance.png)
+
+All numbers, pictures, a real 289 m loss and what the tests do not show: [docs/results.md](docs/results.md).
 
 **Not tested yet:** the service and the in-app version on a real robot beside a mission app. They have been tested against a stand-in Brain that speaks the real farm-ng protocol. Start in watch-only mode and follow the [steps for the first runs](docs/safety.md#first-runs).
 
@@ -111,6 +115,7 @@ With the default limits it usually stops itself after about 20 to 40 m.
 | [Add it to your app](docs/add_to_your_app.md) | The `Fallback` class, asyncio, the Kivy card, testing without a robot |
 | [Position](docs/position.md) | Where is the robot, with RTK, after RTK and without any |
 | [How it works](docs/how_it_works.md) | The estimator, finding the route, the decisions, measuring your robot |
+| [Results](docs/results.md) | Tested on 22 real drives: errors, pictures, limits |
 
 ## Contributing
 
